@@ -74,11 +74,12 @@ SPAD_Data_Raw <-
   #remove columns that do not include data relavent for my analysis
   select(Date, Block, Treatment, VWC1_perc, VWC2_perc, VWC3_perc) |>
   
-  #change VWC  and date data into numeric values
+  #change VWC data into numeric values and date into character
   mutate(VWC1_perc = as.numeric(VWC1_perc)) |>
   mutate(VWC2_perc = as.numeric(VWC2_perc)) |>
   mutate(VWC3_perc = as.numeric(VWC3_perc)) |>
-  
+  mutate(Date = as.character(Date)) |>
+    
   #add average VWC as new column
   rowwise()|>
   
@@ -92,6 +93,9 @@ SPAD_Data_Raw <-
     
   #remove empty row
   filter(VWC != "NaN")
+    
+  #correct date values
+  Moist_Data$Date[Moist_Data$Date == "2026-10-21"] <- "2026-10-15"
 
   #check for any strange outliers/incorrect data
   Moist_Data |>
@@ -122,6 +126,10 @@ SPAd_Data <- SPAD_Data_Raw |>
   select(Date, Block, Treatment, Tag_Num, Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6) |>
   rowwise() |>
   
+  #change date data into characters
+  mutate(Date = as.character(Date)) |>
+  
+  #calculate mean SPAD by seedlings
   mutate(SPAD_Avg = mean(c(Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6), na.rm = TRUE) ) |>
     
   arrange(Block, Treatment) |>
@@ -210,13 +218,11 @@ By applying a Shapiro-Wilk test we see that the data is bimodal but normally dis
 anova(moist.lm)
 ##Non-significant difference in soil moisture by treatment, but significant difference by date
 
+
 #make clean table
   table_1 <- knitr::kable(anova(moist.lm), caption = "Table 1. Two-way ANOVA comparing average volumetric
-               water content (VWC) across habitat types and survey dates",
-                          format = "latex")
+               water content (VWC) across habitat types and survey dates")
 
-  tex_table <- kable(head(mtcars), format = "latex", booktabs = TRUE)
-  save_kable(table_1, file = "table.tex")
 ```
 
 **ANOVA Figure**
@@ -229,12 +235,14 @@ anova(moist.lm)
               se_VWC = sd(VWC)/sqrt(n()))
   
 #create summary figure
-  moist.summary |>
+  fig_1 <- moist.summary |>
     ggplot() + aes(x = Treatment, y = mean_VWC, fill = Treatment) +
     geom_col() + 
     geom_errorbar(aes(ymin = (mean_VWC - se_VWC), ymax = (mean_VWC + se_VWC)), width = 0.2) +
     labs(y = "Average Volumetric Water Content", 
-         title = "Volumetric Water Content by Treatment Type")
+         title = "Figure 1. Volumetric Water Content by Treatment Type")
+  
+  ggsave("fig_1.png", plot = fig_1,width = 7, height = 4)
 ```
 
 ## Survival by Treatment
@@ -269,8 +277,8 @@ Survival_Data|>
 ##p=0.008; data not normal
 
 #check homogeneity of variance 
-  plot(moist.lm, which = 1)
-  plot(moist.lm, which = 2)
+  plot(survival.lm, which = 1)
+  plot(survival.lm, which = 2)
   bartlett.test(survival ~ Treatment, data = Survival_Data)
 ##p=0.3263; variance rouhgly equal among treatments
 
@@ -288,12 +296,21 @@ kruskal.test(survival ~ Treatment, data = Survival_Data)
 
 ```{r}
 #create summary stats anyways
-survival.summary <- Survival_Data |>
+  survival.summary <- Survival_Data |>
   group_by(Treatment) |>
   summarise(mean_survival = mean(survival), 
             se_survival = sd(survival)/sqrt(n()))
 
-survival.summary 
+  survival.summary 
+
+  total.survival.summary <- Survival_Data |>
+  ungroup() |>
+  summarise(mean_survival = mean(survival), 
+            se_survival = sd(survival)/sqrt(n()))
+
+  total.survival.summary
+
+  
 
 #create summary figure
 survival.summary |>
@@ -313,39 +330,47 @@ survival.summary |>
   SPAD_Moist_Data |>
   ggplot() + aes(x = VWC, y = SPAD_Avg) +
   geom_point()
-
+  
 #check distribution of both variables
   hist(SPAD_Moist_Data$VWC)
   hist(SPAD_Moist_Data$SPAD_Avg)
 ##VWC data looks normal/bimodal. Use Spearman's Rank test.
   
 #check for variance/homoscedasticity
-  SPAD_Moist.lm <- lm(SPAD_Avg ~ VWC*Date, data = SPAD_Moist_Data)
+  SPAD_Moist.lm <- lm(log(SPAD_Avg) ~ VWC, data = SPAD_Moist_Data)
   plot(SPAD_Moist.lm)
   plot(SPAD_Moist.lm, which = 1)
   plot(SPAD_Moist.lm, which = 2)
 
-  #view linear model
+#Shapiro test just to be sure
+  shapiro.test(residuals(SPAD_Moist.lm))
+  
+#view linear model
   SPAD_Moist.lm
   summary(SPAD_Moist.lm)
-  
+
 ```
 
 **Regression Model**
 
 ```{r}
-#r could not recognize columms, had to write test in weird way
-  SPAD_Moist_Cor <- cor.test(~ VWC + SPAD_Avg, data = SPAD_Moist_Data, method = "pearson")
-  SPAD_Moist_Cor
-  
-#isolate spearman coefficient
-  rho_spear <- round(SPAD_Moist_Spear$estimate, 3)
-  rho_spear
-  #rho = -0.237
+#avg SPAD by habitat
+  SPAD_Moist_Data|>
+  group_by(Treatment) |>
+  summarise(n = n(),
+            AVG_SPAD = mean(SPAD_Avg), 
+            sd_SPAD = sd(SPAD_Avg),
+            se_SPAD = sd_SPAD/sqrt(n))
 
-#isolate p-value
-  p_spear <- round(SPAD_Moist_Spear$p.value, 3)
-  p_spear
+#view linear model
+  SPAD_Moist.lm
+  summary(SPAD_Moist.lm)
+  
+#t.test for SPAD by date
+  t.test(SPAD_Avg ~ Date, data = SPAD_Data_Alive)
+  
+#Post-HOC
+  TukeyHSD(aov( SPAD_Avg ~ Date, data = SPAD_Data_Alive))
 ```
 
 **Regression Figure**
@@ -363,14 +388,30 @@ survival.summary |>
   intercept <- coef(SPAD_Moist.lm)[1]
   intercept
 
+#rsp of best fit line
+  Rsq <- summary(SPAD_Moist.lm)$r.squared
+  Rsq
+
+#round values
+  Rsq <- round(Rsq, 4)
+  slope <- round(slope, 2)
+  int <- round(intercept, 2)
+  
 #p-value for best fit line
   summary(SPAD_Moist.lm)$coefficients[2,4]
-  ##Best fit line is not very good/does not represent significant relationship
+  ##Best fit line represents significant relationship (p=0.006)
   
 #create graph with best fit line. dashed line to show not a good fit/significant relationship
-  SPAD_Moist_Data |>
+  fig_2 <- SPAD_Moist_Data |>
   ggplot() + aes(x = VWC, y = SPAD_Avg) +
-  geom_point() + geom_smooth(method = "lm", se = FALSE, linetype = "dashed") +
+  geom_point(aes(color = Date)) 
+
+  #add best fit and labels
+  fig_2 <- fig_2 + geom_smooth(method = "lm", se = FALSE, linetype = "dashed") +
   labs(x = "Volumetric Water Content (VWC)",y = "Average SPAD", 
-       title = "Average SPAD Value by Water Content")
+       title = "Average SPAD Value by Water Content") + 
+    geom_text(aes(x=12, y=48), label = paste("R-squared =", Rsq,", y =", slope, "x +", int))
+  
+  #sace figure
+  ggsave("fig_2.png", plot = fig_2,width = 7, height = 4)
 ```
