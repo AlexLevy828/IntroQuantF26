@@ -83,6 +83,7 @@ SPAD_Data_Raw <-
   #add average VWC as new column
   rowwise()|>
   
+  #add column and calculate avg VWC
   mutate(VWC = mean(c(VWC1_perc, VWC2_perc, VWC3_perc), na.rm = TRUE)) |>
     
   #arrange by block and treatment to make reading easier
@@ -115,9 +116,8 @@ SPAd_Data <- SPAD_Data_Raw |>
   #Remove columns not needed for my analysis
   select(Date, Block, Treatment, Tag_Num, Dead_Alive, Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6, Num_leaves, Notes) 
 
-
-  #Create dataframe with only observations of live seedlings
-  SPAD_Data_Alive <- SPAd_Data |>
+##Create dataframe with only observations of live seedlings
+SPAD_Data_Alive <- SPAd_Data |>
   
   #remove dead observations
   filter(Dead_Alive == "Alive") |>
@@ -131,11 +131,12 @@ SPAd_Data <- SPAD_Data_Raw |>
   
   #calculate mean SPAD by seedlings
   mutate(SPAD_Avg = mean(c(Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6), na.rm = TRUE) ) |>
-    
+  
+  #arrange by block and treatment to make reading easier  
   arrange(Block, Treatment) |>
     
-    #remove Native recruits for consistency across data sets 
-    filter(Treatment != "NR") |>
+  #remove Native recruits for consistency across data sets 
+  filter(Treatment != "NR") |>
   
   #remove outliers (brown leaf measurements)
   filter(SPAD_Avg > 10)
@@ -147,7 +148,10 @@ SPAd_Data <- SPAD_Data_Raw |>
 
 ```{r}
 SPAD_Moist_Data <- left_join(SPAD_Data_Alive, Moist_Data) |>
+  
+  #select by relevant identifiers
   select(Date, Block, Treatment, Tag_Num, SPAD_Avg, VWC) |>
+  
   #remove unpaired values
   filter(VWC != "NA")
 
@@ -218,9 +222,8 @@ By applying a Shapiro-Wilk test we see that the data is bimodal but normally dis
 anova(moist.lm)
 ##Non-significant difference in soil moisture by treatment, but significant difference by date
 
-
 #make clean table
-  table_1 <- knitr::kable(anova(moist.lm), caption = "Table 1. Two-way ANOVA comparing average volumetric
+  table_2 <- knitr::kable(anova(moist.lm), caption = "Table 2. Two-way ANOVA comparing average volumetric
                water content (VWC) across habitat types and survey dates")
 
 ```
@@ -240,9 +243,11 @@ anova(moist.lm)
     geom_col() + 
     geom_errorbar(aes(ymin = (mean_VWC - se_VWC), ymax = (mean_VWC + se_VWC)), width = 0.2) +
     labs(y = "Average Volumetric Water Content", 
-         title = "Figure 1. Volumetric Water Content by Treatment Type")
-  
-  ggsave("fig_1.png", plot = fig_1,width = 7, height = 4)
+         title = "Figure 1. Volumetric Water Content by Treatment Type") + 
+    guides(fill="none")
+
+#save figure to insert in report  
+ggsave("fig_1.png", plot = fig_1,width = 7, height = 4)
 ```
 
 ## Survival by Treatment
@@ -303,14 +308,13 @@ kruskal.test(survival ~ Treatment, data = Survival_Data)
 
   survival.summary 
 
+#survival across all treatments  
   total.survival.summary <- Survival_Data |>
   ungroup() |>
   summarise(mean_survival = mean(survival), 
             se_survival = sd(survival)/sqrt(n()))
 
   total.survival.summary
-
-  
 
 #create summary figure
 survival.summary |>
@@ -407,7 +411,7 @@ survival.summary |>
   geom_point(aes(color = Date)) 
 
   #add best fit and labels
-  fig_2 <- fig_2 + geom_smooth(method = "lm", se = FALSE, linetype = "dashed") +
+  fig_2 <- fig_2 + geom_smooth(method = "lm", se = FALSE) +
   labs(x = "Volumetric Water Content (VWC)",y = "Average SPAD", 
        title = "Average SPAD Value by Water Content") + 
     geom_text(aes(x=12, y=48), label = paste("R-squared =", Rsq,", y =", slope, "x +", int))
