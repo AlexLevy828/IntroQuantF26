@@ -1,0 +1,421 @@
+---
+title: "Oaks_Analysis_Outline"
+author: Alex Levy
+datemodified: 11/8/26
+format: html
+editor: visual
+---
+
+## Oaks Analysis Outline
+
+Quarto enables you to weave together content and executable code into a finished document. To learn more about Quarto see <https://quarto.org>.
+
+## Analysis Packages
+
+```{r}
+install.packages("tidyverse")
+install.packages("readxl")
+install.packages("lme4")
+install.packages("lmerTest")
+install.packages("webshot2")
+install.packages("kableExtra")
+
+library(tidyverse)
+library(readxl)
+library(lme4)
+library(lmerTest)
+library(webshot2)
+library(kableExtra)
+```
+
+## Oak Data Input
+
+**Soil Moisture Data**
+
+```{r}
+Moist_Data_Raw <- 
+  read_excel("Oak Data Entry MCRS Field Trip.xlsx", 
+             sheet = "Soil Moisture")
+```
+
+**SPAD Data**
+
+```{r}
+SPAD_Data_Raw <- 
+  read_excel("Oak Data Entry MCRS Field Trip.xlsx", 
+             sheet = "SPAD", 
+             na = "NA")
+```
+
+## Data Cleaning and Summary
+
+**Soil Moisture Data**
+
+```{r}
+  #clean data
+  Moist_Data <- Moist_Data_Raw |>
+  
+  #Remove rows without data
+  filter(Treatment != "NA") |>
+  
+  #Convert VWC values of 0.0 to be NA
+  mutate(VWC1_perc = case_when(
+    VWC1_perc == "0.0" ~ NA, 
+    VWC1_perc != "0.0" ~ VWC1_perc)) |>
+  
+  mutate(VWC2_perc = case_when(
+    VWC2_perc == "0.0" ~ NA, 
+    VWC2_perc != "0.0" ~ VWC2_perc)) |>
+  
+  mutate(VWC3_perc = case_when(
+    VWC3_perc == "0.0" ~ NA, 
+    VWC3_perc != "0.0" ~ VWC3_perc)) |>
+  
+  #remove columns that do not include data relavent for my analysis
+  select(Date, Block, Treatment, VWC1_perc, VWC2_perc, VWC3_perc) |>
+  
+  #change VWC data into numeric values and date into character
+  mutate(VWC1_perc = as.numeric(VWC1_perc)) |>
+  mutate(VWC2_perc = as.numeric(VWC2_perc)) |>
+  mutate(VWC3_perc = as.numeric(VWC3_perc)) |>
+  mutate(Date = as.character(Date)) |>
+    
+  #add average VWC as new column
+  rowwise()|>
+  
+  #add column and calculate avg VWC
+  mutate(VWC = mean(c(VWC1_perc, VWC2_perc, VWC3_perc), na.rm = TRUE)) |>
+    
+  #arrange by block and treatment to make reading easier
+  arrange(Block, Treatment) |>
+    
+  #remove native recruits for consistency across data
+  filter(Treatment != "NR") |>
+    
+  #remove empty row
+  filter(VWC != "NaN")
+    
+  #correct date values
+  Moist_Data$Date[Moist_Data$Date == "2026-10-21"] <- "2026-10-15"
+
+  #check for any strange outliers/incorrect data
+  Moist_Data |>
+  summary(df$variable)
+
+  Moist_Data
+```
+
+**SPAD Data**
+
+```{r}
+SPAd_Data <- SPAD_Data_Raw |> 
+  
+  #Remove rows without data
+  filter(Treatment != "NA") |>
+  
+  #Remove columns not needed for my analysis
+  select(Date, Block, Treatment, Tag_Num, Dead_Alive, Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6, Num_leaves, Notes) 
+
+##Create dataframe with only observations of live seedlings
+SPAD_Data_Alive <- SPAd_Data |>
+  
+  #remove dead observations
+  filter(Dead_Alive == "Alive") |>
+  
+  #select leaf observations and relavent ID data
+  select(Date, Block, Treatment, Tag_Num, Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6) |>
+  rowwise() |>
+  
+  #change date data into characters
+  mutate(Date = as.character(Date)) |>
+  
+  #calculate mean SPAD by seedlings
+  mutate(SPAD_Avg = mean(c(Leaf1, Leaf2, Leaf3, Leaf4, Leaf5, Leaf6), na.rm = TRUE) ) |>
+  
+  #arrange by block and treatment to make reading easier  
+  arrange(Block, Treatment) |>
+    
+  #remove Native recruits for consistency across data sets 
+  filter(Treatment != "NR") |>
+  
+  #remove outliers (brown leaf measurements)
+  filter(SPAD_Avg > 10)
+
+  SPAD_Data_Alive
+```
+
+**Combine SPAD and Moisture Data**
+
+```{r}
+SPAD_Moist_Data <- left_join(SPAD_Data_Alive, Moist_Data) |>
+  
+  #select by relevant identifiers
+  select(Date, Block, Treatment, Tag_Num, SPAD_Avg, VWC) |>
+  
+  #remove unpaired values
+  filter(VWC != "NA")
+
+SPAD_Moist_Data 
+```
+
+**Seedling Survival**
+
+```{r}
+Survival_Data <- SPAD_Data_Raw |>
+  
+  #remove dead observations
+  filter(Dead_Alive == "Alive") |>
+  
+  select(Date, Block, Treatment, Tag_Num) |>
+  
+  group_by(Treatment, Block) |>
+  
+  filter(Treatment != "NR") |>
+  
+  #count number of living seedlings in each treatment 
+  count(Treatment) |>
+  
+  #add column with survival percent; 72 acorns planted for each treatment (3 sets of 3 acorns planted in each treatment in each block [3*3*8=72])
+  mutate(survival = n/9)
+
+Survival_Data 
+
+```
+
+## ANOVA Tests
+
+## Moisture by Treatment
+
+**Assumptions of Normality/Variance**
+
+```{r}
+#check general distribution trends by visualizing 
+  Moist_Data |>
+  ggplot() + aes(x = Treatment, y = VWC) +
+  geom_boxplot()
+
+  Moist_Data |>
+  ggplot() + aes(x = VWC) +
+  geom_histogram(binwidth = 1.5)
+
+#create model to test assumptions
+  moist.lm <- lm(VWC ~ Treatment*Date, data = Moist_Data)
+
+#Shapiro test just to be sure
+  shapiro.test(residuals(moist.lm))
+  ##p=0.4494; data normal but bimodal by date
+
+#check homogeneity of variance 
+  plot(moist.lm, which = 1)
+  plot(moist.lm, which = 2)
+  bartlett.test(VWC ~ Treatment, data = Moist_Data)
+  ##p=0.599; variance rouhgly equal among treatments
+  
+
+```
+
+By applying a Shapiro-Wilk test we see that the data is bimodal but normally distributed (p = 0.4494). Additionally, use of the Bartlett test demonstrates that the data is roughly equal in variance across treatment types (p = 0.599). We must use a non-parametric test; in this case the Kruskal-Wallis test.
+
+**ANOVA**
+
+```{r}
+anova(moist.lm)
+##Non-significant difference in soil moisture by treatment, but significant difference by date
+
+#make clean table
+  table_2 <- knitr::kable(anova(moist.lm), caption = "Table 2. Two-way ANOVA comparing average volumetric
+               water content (VWC) across habitat types and survey dates")
+
+```
+
+**ANOVA Figure**
+
+```{r}
+#create summary stats anyways
+  moist.summary <- Moist_Data |>
+  group_by(Treatment) |>
+    summarise(mean_VWC = mean(VWC), 
+              se_VWC = sd(VWC)/sqrt(n()))
+  
+#create summary figure
+  fig_1 <- moist.summary |>
+    ggplot() + aes(x = Treatment, y = mean_VWC, fill = Treatment) +
+    geom_col() + 
+    geom_errorbar(aes(ymin = (mean_VWC - se_VWC), ymax = (mean_VWC + se_VWC)), width = 0.2) +
+    labs(y = "Average Volumetric Water Content", 
+         title = "Figure 1. Volumetric Water Content by Treatment Type") + 
+    guides(fill="none")
+
+#save figure to insert in report  
+ggsave("fig_1.png", plot = fig_1,width = 7, height = 4)
+```
+
+## Survival by Treatment
+
+**Assumptions of Normality/Variance**
+
+```{r}
+#find number of living seedlings in each treatment 
+Survival_Data|>
+  group_by(Treatment) |>
+  summarise(total_seed = sum(n))
+
+#avg survival by habitat
+Survival_Data|>
+  group_by(Treatment) |>
+  summarise(survival = mean(survival))
+
+#check general distribution trends by visualizing 
+  Survival_Data |>
+  ggplot() + aes(x = Treatment, y = survival) +
+  geom_boxplot()
+
+  Survival_Data |>
+  ggplot() + aes(x = survival) +
+  geom_histogram(binwidth = .1)
+
+#create model to test assumptions
+  survival.lm <- lm(survival ~ Treatment, data = Survival_Data)
+
+#Shapiro test just to be sure
+  shapiro.test(residuals(survival.lm))
+##p=0.008; data not normal
+
+#check homogeneity of variance 
+  plot(survival.lm, which = 1)
+  plot(survival.lm, which = 2)
+  bartlett.test(survival ~ Treatment, data = Survival_Data)
+##p=0.3263; variance rouhgly equal among treatments
+
+  
+```
+
+**ANOVA**
+
+```{r}
+kruskal.test(survival ~ Treatment, data = Survival_Data)
+#non-substantial variation in survival by treatment 
+```
+
+**ANOVA Figure**
+
+```{r}
+#create summary stats anyways
+  survival.summary <- Survival_Data |>
+  group_by(Treatment) |>
+  summarise(mean_survival = mean(survival), 
+            se_survival = sd(survival)/sqrt(n()))
+
+  survival.summary 
+
+#survival across all treatments  
+  total.survival.summary <- Survival_Data |>
+  ungroup() |>
+  summarise(mean_survival = mean(survival), 
+            se_survival = sd(survival)/sqrt(n()))
+
+  total.survival.summary
+
+#create summary figure
+survival.summary |>
+  ggplot() + aes(x = Treatment, y = mean_survival, fill = Treatment) +
+  geom_col() + 
+  geom_errorbar(aes(ymin = (mean_survival - se_survival), ymax = (mean_survival + se_survival)), width = 0.2) +
+  labs(y = "Average Seedling Survival", 
+       title = "Seedling Survival by Treatment Type")
+```
+
+## Regression Test (SPAD by Moisture)
+
+**Assumptions of Normality**
+
+```{r}
+#visual data to identify trends
+  SPAD_Moist_Data |>
+  ggplot() + aes(x = VWC, y = SPAD_Avg) +
+  geom_point()
+  
+#check distribution of both variables
+  hist(SPAD_Moist_Data$VWC)
+  hist(SPAD_Moist_Data$SPAD_Avg)
+##VWC data looks normal/bimodal. Use Spearman's Rank test.
+  
+#check for variance/homoscedasticity
+  SPAD_Moist.lm <- lm(log(SPAD_Avg) ~ VWC, data = SPAD_Moist_Data)
+  plot(SPAD_Moist.lm)
+  plot(SPAD_Moist.lm, which = 1)
+  plot(SPAD_Moist.lm, which = 2)
+
+#Shapiro test just to be sure
+  shapiro.test(residuals(SPAD_Moist.lm))
+  
+#view linear model
+  SPAD_Moist.lm
+  summary(SPAD_Moist.lm)
+
+```
+
+**Regression Model**
+
+```{r}
+#avg SPAD by habitat
+  SPAD_Moist_Data|>
+  group_by(Treatment) |>
+  summarise(n = n(),
+            AVG_SPAD = mean(SPAD_Avg), 
+            sd_SPAD = sd(SPAD_Avg),
+            se_SPAD = sd_SPAD/sqrt(n))
+
+#view linear model
+  SPAD_Moist.lm
+  summary(SPAD_Moist.lm)
+  
+#t.test for SPAD by date
+  t.test(SPAD_Avg ~ Date, data = SPAD_Data_Alive)
+  
+#Post-HOC
+  TukeyHSD(aov( SPAD_Avg ~ Date, data = SPAD_Data_Alive))
+```
+
+**Regression Figure**
+
+```{r}
+#view linear model
+  SPAD_Moist.lm
+  summary(SPAD_Moist.lm)
+
+#slope of best fit line
+  slope <- coef(SPAD_Moist.lm)[2]
+  slope
+
+#intercept of best fit line
+  intercept <- coef(SPAD_Moist.lm)[1]
+  intercept
+
+#rsp of best fit line
+  Rsq <- summary(SPAD_Moist.lm)$r.squared
+  Rsq
+
+#round values
+  Rsq <- round(Rsq, 4)
+  slope <- round(slope, 2)
+  int <- round(intercept, 2)
+  
+#p-value for best fit line
+  summary(SPAD_Moist.lm)$coefficients[2,4]
+  ##Best fit line represents significant relationship (p=0.006)
+  
+#create graph with best fit line. dashed line to show not a good fit/significant relationship
+  fig_2 <- SPAD_Moist_Data |>
+  ggplot() + aes(x = VWC, y = SPAD_Avg) +
+  geom_point(aes(color = Date)) 
+
+  #add best fit and labels
+  fig_2 <- fig_2 + geom_smooth(method = "lm", se = FALSE) +
+  labs(x = "Volumetric Water Content (VWC)",y = "Average SPAD", 
+       title = "Average SPAD Value by Water Content") + 
+    geom_text(aes(x=12, y=48), label = paste("R-squared =", Rsq,", y =", slope, "x +", int))
+  
+  #sace figure
+  ggsave("fig_2.png", plot = fig_2,width = 7, height = 4)
+```
